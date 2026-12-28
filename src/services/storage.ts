@@ -1,4 +1,7 @@
 import { PlacedObject } from '../game/builder';
+import { GhostSample } from '../game/ghost';
+import { GliderThemeId } from '../game/player';
+import { GraphicsQuality } from '../game/scene';
 
 export interface SavedWorldState {
   title: string;
@@ -7,6 +10,10 @@ export interface SavedWorldState {
   collectedCrystals: string[];
   bestTimeMs: number | null;
   muted: boolean;
+  musicEnabled: boolean;
+  gliderTheme: GliderThemeId;
+  quality: GraphicsQuality;
+  showGhost: boolean;
   updatedAt: string;
 }
 
@@ -21,6 +28,9 @@ export interface LeaderboardEntry {
 const WORLD_KEY = 'aetheris_world_v1';
 const LOCAL_SHARES_KEY = 'aetheris_local_shares_v1';
 const LOCAL_LEADERBOARD_KEY = 'aetheris_local_leaderboard_v1';
+const BEST_GHOST_KEY = 'aetheris_best_ghost_v1';
+
+const VALID_THEMES = new Set<string>(['classic', 'sakura', 'sunset', 'night']);
 
 const DEFAULT_STATE: SavedWorldState = {
   title: 'Pulau Aetheris',
@@ -29,6 +39,10 @@ const DEFAULT_STATE: SavedWorldState = {
   collectedCrystals: [],
   bestTimeMs: null,
   muted: false,
+  musicEnabled: true,
+  gliderTheme: 'classic',
+  quality: 'high',
+  showGhost: true,
   updatedAt: new Date().toISOString(),
 };
 
@@ -46,6 +60,11 @@ export function loadLocalWorld(): SavedWorldState {
     const raw = localStorage.getItem(WORLD_KEY);
     if (!raw) return { ...DEFAULT_STATE };
     const parsed = JSON.parse(raw) as Partial<SavedWorldState>;
+    const theme = typeof parsed.gliderTheme === 'string' && VALID_THEMES.has(parsed.gliderTheme)
+      ? (parsed.gliderTheme as GliderThemeId)
+      : 'classic';
+    const quality: GraphicsQuality = parsed.quality === 'medium' ? 'medium' : 'high';
+
     return {
       title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : DEFAULT_STATE.title,
       shareCode: typeof parsed.shareCode === 'string' ? parsed.shareCode.toUpperCase() : null,
@@ -53,6 +72,10 @@ export function loadLocalWorld(): SavedWorldState {
       collectedCrystals: Array.isArray(parsed.collectedCrystals) ? parsed.collectedCrystals : [],
       bestTimeMs: typeof parsed.bestTimeMs === 'number' && parsed.bestTimeMs > 0 ? parsed.bestTimeMs : null,
       muted: Boolean(parsed.muted),
+      musicEnabled: parsed.musicEnabled === undefined ? true : Boolean(parsed.musicEnabled),
+      gliderTheme: theme,
+      quality,
+      showGhost: parsed.showGhost === undefined ? true : Boolean(parsed.showGhost),
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
     };
   } catch {
@@ -67,6 +90,25 @@ export function saveLocalWorld(state: SavedWorldState): void {
       updatedAt: new Date().toISOString(),
     };
     localStorage.setItem(WORLD_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadBestGhost(): GhostSample[] {
+  try {
+    const raw = localStorage.getItem(BEST_GHOST_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw) as GhostSample[];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveBestGhost(samples: GhostSample[]): void {
+  try {
+    localStorage.setItem(BEST_GHOST_KEY, JSON.stringify(samples.slice(0, 2400)));
   } catch {
     // Ignore storage quota errors
   }

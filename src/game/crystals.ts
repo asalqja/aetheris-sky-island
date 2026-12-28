@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCrystalMaterial } from './materials';
 
 export interface CrystalSpec {
   id: string;
@@ -58,36 +59,32 @@ export class CrystalManager {
       const container = new THREE.Group();
       container.position.set(spec.position[0], spec.position[1], spec.position[2]);
 
-      const gemMat = new THREE.MeshStandardMaterial({
-        color: '#ffffff',
-        emissive: spec.color,
-        emissiveIntensity: 1.05,
-        roughness: 0.12,
-        metalness: 0.25,
-        flatShading: true,
-      });
-      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), gemMat);
+      const gem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.58, 0),
+        createCrystalMaterial(spec.color)
+      );
       gem.scale.set(0.85, 1.38, 0.85);
       container.add(gem);
 
-      const ringGeo = new THREE.TorusGeometry(0.95, 0.055, 6, 20);
+      const ringGeo = new THREE.TorusGeometry(0.95, 0.055, 6, 24);
       ringGeo.rotateX(Math.PI / 2);
       const ringMat = new THREE.MeshBasicMaterial({
         color: spec.color,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       container.add(ring);
 
-      // Subtle vertical light wisp so crystals are readable from afar
-      const wispGeo = new THREE.CylinderGeometry(0.08, 0.34, 4.6, 8, 1, true);
+      const wispGeo = new THREE.CylinderGeometry(0.08, 0.34, 4.8, 10, 1, true);
       const wispMat = new THREE.MeshBasicMaterial({
         color: spec.color,
         transparent: true,
         opacity: 0.18,
         side: THREE.DoubleSide,
         depthWrite: false,
+        blending: THREE.AdditiveBlending,
       });
       const wisp = new THREE.Mesh(wispGeo, wispMat);
       wisp.position.y = 1.9;
@@ -118,6 +115,24 @@ export class CrystalManager {
     return count;
   }
 
+  public getNearestUncollected(fromPos: THREE.Vector3): { spec: CrystalSpec; distance: number } | null {
+    let best: CrystalSpec | null = null;
+    let bestDist = Infinity;
+    for (const n of this.nodes) {
+      if (n.collected) continue;
+      const d = Math.hypot(
+        n.spec.position[0] - fromPos.x,
+        n.spec.position[1] - fromPos.y,
+        n.spec.position[2] - fromPos.z
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        best = n.spec;
+      }
+    }
+    return best ? { spec: best, distance: bestDist } : null;
+  }
+
   public restoreCollectedIds(ids: string[]): void {
     const idSet = new Set(ids);
     for (const n of this.nodes) {
@@ -135,15 +150,15 @@ export class CrystalManager {
   }
 
   private spawnBurst(pos: THREE.Vector3, color: string): void {
-    const mat = new THREE.MeshBasicMaterial({ color });
-    for (let i = 0; i < 14; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending });
+    for (let i = 0; i < 16; i++) {
       const mesh = new THREE.Mesh(this.burstGeo, mat);
       mesh.position.copy(pos);
-      const angle = (i / 14) * Math.PI * 2 + Math.random() * 0.3;
-      const spd = 3.2 + Math.random() * 3.8;
+      const angle = (i / 16) * Math.PI * 2 + Math.random() * 0.3;
+      const spd = 3.2 + Math.random() * 4.2;
       const vel = new THREE.Vector3(
         Math.cos(angle) * spd,
-        2.5 + Math.random() * 4.2,
+        2.5 + Math.random() * 4.4,
         Math.sin(angle) * spd
       );
       this.group.add(mesh);
@@ -173,10 +188,9 @@ export class CrystalManager {
       n.ring.rotation.x = Math.sin(this.elapsed * 1.5 + n.phase) * 0.25;
       n.group.position.y = n.baseY + Math.sin(this.elapsed * 2.2 + n.phase) * 0.35;
 
-      const mat = n.gem.material as THREE.MeshStandardMaterial;
-      mat.emissiveIntensity = 0.95 + nightFactor * 0.9 + Math.sin(this.elapsed * 3 + n.phase) * 0.2;
+      const mat = n.gem.material as THREE.MeshPhysicalMaterial;
+      mat.emissiveIntensity = 1.15 + nightFactor * 0.85 + Math.sin(this.elapsed * 3 + n.phase) * 0.22;
 
-      // Collection radius check
       const dist = playerPos.distanceTo(n.group.position);
       const dy = Math.abs(playerPos.y + 0.9 - n.group.position.y);
       if (dist < 2.35 || (Math.hypot(playerPos.x - n.group.position.x, playerPos.z - n.group.position.z) < 1.9 && dy < 1.85)) {
@@ -188,7 +202,6 @@ export class CrystalManager {
       }
     }
 
-    // Update burst sparkles
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i];
       b.life += dt;

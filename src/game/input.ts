@@ -3,6 +3,7 @@ export interface InputCallbacks {
   onRespawn?: () => void;
   onToggleBuild?: () => void;
   onRotate?: () => void;
+  onTogglePhotoMode?: () => void;
   onSelectToolIndex?: (index: number) => void;
   onCanvasClick?: (clientX: number, clientY: number) => void;
   onPointerMove?: (clientX: number, clientY: number) => void;
@@ -196,13 +197,22 @@ export class InputManager {
       case 'KeyQ':
         this.callbacks.onRotate?.();
         break;
+      case 'KeyP':
+        this.callbacks.onTogglePhotoMode?.();
+        break;
       case 'Digit1':
       case 'Digit2':
       case 'Digit3':
       case 'Digit4':
       case 'Digit5':
       case 'Digit6':
+      case 'Digit7':
+      case 'Digit8':
+      case 'Digit9':
         this.callbacks.onSelectToolIndex?.(parseInt(e.code.slice(5), 10) - 1);
+        break;
+      case 'Digit0':
+        this.callbacks.onSelectToolIndex?.(9);
         break;
     }
   };

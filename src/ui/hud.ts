@@ -1,4 +1,6 @@
 import { BuildTool } from '../game/builder';
+import { GLIDER_THEMES, GliderThemeId } from '../game/player';
+import { GraphicsQuality } from '../game/scene';
 import {
   formatClockHour,
   formatTimeMs,
@@ -12,7 +14,13 @@ export interface HudCallbacks {
   onTimeSlider: (hour: number) => void;
   onToggleAutoCycle: (enabled: boolean) => void;
   onToggleMute: () => boolean;
+  onToggleMusic: () => boolean;
   onRespawn: () => void;
+  onTogglePhotoMode: () => void;
+  onTakeSnapshot: () => void;
+  onThemeSelect: (theme: GliderThemeId) => void;
+  onQualitySelect: (quality: GraphicsQuality) => void;
+  onToggleGhost: (enabled: boolean) => void;
   onMobileStickChange: (x: number, y: number) => void;
   onMobileJumpDown: () => void;
   onMobileJumpUp: () => void;
@@ -51,11 +59,17 @@ const TOOL_ITEMS: { id: BuildTool; key: string; label: string; icon: string; dan
   { id: 'tree', key: '2', label: 'Pohon', icon: '🌲' },
   { id: 'lantern', key: '3', label: 'Lentera', icon: '🏮' },
   { id: 'bridge', key: '4', label: 'Jembatan', icon: '🌉' },
-  { id: 'garden_rock', key: '5', label: 'Batu Taman', icon: '🪨' },
-  { id: 'erase', key: '6', label: 'Hapus', icon: '🧹', danger: true },
+  { id: 'ramp', key: '5', label: 'Tangga', icon: '📐' },
+  { id: 'tent', key: '6', label: 'Tenda', icon: '⛺' },
+  { id: 'windmill', key: '7', label: 'Kincir', icon: '🌀' },
+  { id: 'fence', key: '8', label: 'Pagar', icon: '🚧' },
+  { id: 'garden_rock', key: '9', label: 'Batu', icon: '🪨' },
+  { id: 'erase', key: '0', label: 'Hapus', icon: '🧹', danger: true },
 ];
 
-type ModalTab = 'save' | 'load' | 'leaderboard';
+type ModalTab = 'save' | 'load' | 'leaderboard' | 'style';
+
+const THEME_LIST: GliderThemeId[] = ['classic', 'sakura', 'sunset', 'night'];
 
 export class GameHud {
   private readonly root: HTMLElement;
@@ -65,17 +79,23 @@ export class GameHud {
 
   private startOverlay!: HTMLElement;
   private gameplayHud!: HTMLElement;
+  private photoBar!: HTMLElement;
   private crystalText!: HTMLElement;
   private timerText!: HTMLElement;
   private islandText!: HTMLElement;
   private beaconBadge!: HTMLElement;
   private objectCountText!: HTMLElement;
 
+  private compassPill!: HTMLElement;
+  private compassArrow!: SVGElement;
+  private compassLabel!: HTMLElement;
+
   private clockIcon!: HTMLElement;
   private clockText!: HTMLElement;
   private timeSlider!: HTMLInputElement;
   private autoCycleBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
+  private musicBtn!: HTMLButtonElement;
 
   private rotateBtn!: HTMLButtonElement;
   private toolButtons = new Map<BuildTool, HTMLButtonElement>();
@@ -106,10 +126,15 @@ export class GameHud {
   private submitScoreStatus!: HTMLElement;
   private finalTimeText!: HTMLElement;
 
+  private themeBtns = new Map<GliderThemeId, HTMLButtonElement>();
+  private qualityBtns = new Map<GraphicsQuality, HTMLButtonElement>();
+  private ghostToggleBtn!: HTMLButtonElement;
+
   private currentShareCode: string | null = null;
   private completedTimeMs: number | null = null;
   private scoreSubmitted = false;
   private modalOpen = false;
+  private photoMode = false;
   private stickActive = false;
   private stickPointerId: number | null = null;
   private stickOrigin = { x: 0, y: 0 };
@@ -123,6 +148,10 @@ export class GameHud {
       initialTitle: string;
       initialShareCode: string | null;
       initialMuted: boolean;
+      initialMusicEnabled: boolean;
+      initialTheme: GliderThemeId;
+      initialQuality: GraphicsQuality;
+      initialShowGhost: boolean;
       initialHour: number;
       initialAutoCycle: boolean;
       cloudConfigured: boolean;
@@ -143,6 +172,10 @@ export class GameHud {
     initialTitle: string;
     initialShareCode: string | null;
     initialMuted: boolean;
+    initialMusicEnabled: boolean;
+    initialTheme: GliderThemeId;
+    initialQuality: GraphicsQuality;
+    initialShowGhost: boolean;
     initialHour: number;
     initialAutoCycle: boolean;
   }): void {
@@ -165,7 +198,7 @@ export class GameHud {
             Pulau Melayang &amp; Glider
           </p>
           <p class="mt-3 text-sm leading-relaxed text-slate-600">
-            Melayang di antara 8 pulau di atas awan, kumpulkan semua Kristal Cahaya untuk menyalakan Menara Cahaya, dan bangun jembatan atau taman impianmu sendiri.
+            Melayang di bawah awan raymarched &amp; sinar matahari volumetrik, lewati Cincin Angin Boost, kumpulkan 8 Kristal Cahaya, dan bangun taman melayang impianmu.
           </p>
 
           <div class="mt-5 grid grid-cols-2 gap-2 rounded-2xl bg-slate-900/[0.04] p-3 text-xs text-slate-700">
@@ -173,8 +206,8 @@ export class GameHud {
             <div><strong class="font-semibold text-slate-900">Space</strong> — Lompat / Glider</div>
             <div><strong class="font-semibold text-slate-900">Drag Layar</strong> — Putar Kamera</div>
             <div><strong class="font-semibold text-slate-900">Shift</strong> — Lari / Menukik</div>
-            <div><strong class="font-semibold text-slate-900">B / 1–6</strong> — Mode Bangun</div>
-            <div><strong class="font-semibold text-slate-900">Q / R</strong> — Putar / Respawn</div>
+            <div><strong class="font-semibold text-slate-900">B / 1–0</strong> — Mode Bangun</div>
+            <div><strong class="font-semibold text-slate-900">Q / R / P</strong> — Putar / Respawn / Foto</div>
           </div>
 
           <button
@@ -186,6 +219,24 @@ export class GameHud {
             <span aria-hidden="true">→</span>
           </button>
         </div>
+      </div>
+
+      <!-- PHOTO MODE FLOATING BAR -->
+      <div id="photo-bar" class="pointer-events-auto fixed right-4 bottom-4 z-30 hidden items-center gap-2">
+        <button
+          id="btn-take-snapshot"
+          type="button"
+          class="cursor-pointer rounded-2xl border border-white/40 bg-teal-700 px-4 py-2.5 text-xs font-bold text-white shadow-lg transition hover:bg-teal-800 active:scale-95"
+        >
+          📸 Ambil Foto PNG
+        </button>
+        <button
+          id="btn-exit-photo"
+          type="button"
+          class="glass-panel cursor-pointer rounded-2xl px-4 py-2.5 text-xs font-bold text-slate-800 shadow-lg transition hover:bg-white/95 active:scale-95"
+        >
+          Keluar (P)
+        </button>
       </div>
 
       <!-- ACTIVE GAMEPLAY HUD -->
@@ -204,7 +255,7 @@ export class GameHud {
                 <span class="text-sm" aria-hidden="true">⏱</span>
                 <span id="hud-timer" class="font-mono text-sm font-bold tabular-nums text-slate-800">00:00.0</span>
               </div>
-              <div class="h-4 w-px bg-slate-300/80 hidden sm:block"></div>
+              <div class="hidden h-4 w-px bg-slate-300/80 sm:block"></div>
               <div class="hidden items-center gap-1 sm:flex" title="Objek Bangunan">
                 <span class="text-sm" aria-hidden="true">🧱</span>
                 <span id="hud-build-count" class="text-xs font-semibold text-slate-600">0</span>
@@ -222,6 +273,14 @@ export class GameHud {
             </div>
           </div>
 
+          <!-- Top-Center Crystal Compass -->
+          <div id="compass-pill" class="glass-panel pointer-events-none hidden items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-bold text-slate-800 lg:flex">
+            <svg id="compass-arrow" viewBox="0 0 24 24" class="h-4 w-4 shrink-0 text-teal-700 transition-transform duration-75" fill="currentColor">
+              <path d="M12 2L19 20L12 16L5 20L12 2Z" />
+            </svg>
+            <span id="compass-label" class="whitespace-nowrap">Kristal Terdekat</span>
+          </div>
+
           <!-- Top-Right Controls & Time -->
           <div class="pointer-events-auto flex flex-col items-end gap-2">
             <div class="flex items-center gap-1.5">
@@ -230,7 +289,15 @@ export class GameHud {
                 type="button"
                 class="glass-panel cursor-pointer rounded-xl px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-white/95 active:scale-95"
               >
-                ☁ Simpan &amp; Bagikan
+                ☁ Menu &amp; Bagikan
+              </button>
+              <button
+                id="btn-photo-mode"
+                type="button"
+                title="Mode Foto (P)"
+                class="glass-panel cursor-pointer rounded-xl px-2.5 py-2 text-sm leading-none transition hover:bg-white/95 active:scale-95"
+              >
+                📷
               </button>
               <button
                 id="btn-respawn"
@@ -239,6 +306,14 @@ export class GameHud {
                 class="glass-panel cursor-pointer rounded-xl px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-white/95 active:scale-95"
               >
                 ↺ <span class="hidden sm:inline">R</span>
+              </button>
+              <button
+                id="btn-music"
+                type="button"
+                title="Musik Ambient"
+                class="glass-panel cursor-pointer rounded-xl px-2.5 py-2 text-sm leading-none transition hover:bg-white/95 active:scale-95"
+              >
+                ${options.initialMusicEnabled ? '🎵' : '🔕'}
               </button>
               <button
                 id="btn-mute"
@@ -283,7 +358,7 @@ export class GameHud {
         <!-- CENTER-BOTTOM TOASTS -->
         <div id="toast-stack" class="pointer-events-none fixed bottom-36 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5"></div>
 
-        <!-- BOTTOM BAR: TOOL DOCK -->
+        <!-- BOTTOM BAR: 10-TOOL DOCK -->
         <div class="flex flex-col items-center gap-2 pb-1">
           <div class="pointer-events-auto flex items-center gap-1.5">
             <button
@@ -294,7 +369,7 @@ export class GameHud {
               ⟳ Putar 45° (Q)
             </button>
           </div>
-          <div class="pointer-events-auto glass-panel flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl p-1.5 sm:gap-1.5">
+          <div class="pointer-events-auto glass-panel flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl p-1.5 sm:gap-1">
             ${TOOL_ITEMS.map(
               (item) => `
               <button
@@ -302,10 +377,10 @@ export class GameHud {
                 data-tool="${item.id}"
                 data-active="${item.id === 'explore' ? 'true' : 'false'}"
                 ${item.danger ? 'data-danger="true"' : ''}
-                class="tool-btn flex shrink-0 cursor-pointer flex-col items-center rounded-xl border border-transparent px-2.5 py-1.5 text-slate-700 sm:min-w-[66px] sm:px-3"
+                class="tool-btn flex shrink-0 cursor-pointer flex-col items-center rounded-xl border border-transparent px-2 py-1.5 text-slate-700 sm:min-w-[58px] sm:px-2.5"
               >
                 <span class="text-base leading-none" aria-hidden="true">${item.icon}</span>
-                <span class="mt-1 whitespace-nowrap text-[10px] font-bold leading-none sm:text-[11px]">${item.label}</span>
+                <span class="mt-1 whitespace-nowrap text-[10px] font-bold leading-none">${item.label}</span>
                 <span class="mt-0.5 hidden text-[9px] opacity-65 sm:inline">${item.key}</span>
               </button>
             `
@@ -345,7 +420,7 @@ export class GameHud {
         </div>
       </div>
 
-      <!-- SIMPAN & BAGIKAN MODAL -->
+      <!-- MENU, SIMPAN, LEADERBOARD & GAYA MODAL -->
       <div
         id="share-modal"
         class="pointer-events-auto fixed inset-0 z-40 hidden items-center justify-center bg-slate-900/35 p-4 backdrop-blur-xs"
@@ -353,7 +428,7 @@ export class GameHud {
         <div class="glass-panel-strong flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl">
           <div class="flex items-center justify-between border-b border-slate-200/80 px-5 py-4">
             <div>
-              <h2 class="font-display text-lg font-extrabold text-slate-900">Simpan &amp; Bagikan</h2>
+              <h2 class="font-display text-lg font-extrabold text-slate-900">Menu &amp; Bagikan</h2>
               <div class="mt-0.5">${cloudBadge}</div>
             </div>
             <button
@@ -365,10 +440,11 @@ export class GameHud {
             </button>
           </div>
 
-          <div class="flex gap-1 border-b border-slate-200/70 bg-white/40 px-4 py-2">
-            <button type="button" data-tab="save" class="modal-tab-btn flex-1 cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition bg-teal-700 text-white">Simpan</button>
-            <button type="button" data-tab="load" class="modal-tab-btn flex-1 cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition text-slate-600 hover:bg-slate-900/5">Muat</button>
-            <button type="button" data-tab="leaderboard" class="modal-tab-btn flex-1 cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition text-slate-600 hover:bg-slate-900/5">Leaderboard</button>
+          <div class="flex gap-1 border-b border-slate-200/70 bg-white/40 px-3 py-2">
+            <button type="button" data-tab="save" class="modal-tab-btn flex-1 cursor-pointer rounded-xl px-2 py-1.5 text-[11px] font-bold transition bg-teal-700 text-white">Simpan</button>
+            <button type="button" data-tab="load" class="modal-tab-btn flex-1 cursor-pointer rounded-xl px-2 py-1.5 text-[11px] font-bold transition text-slate-600 hover:bg-slate-900/5">Muat</button>
+            <button type="button" data-tab="leaderboard" class="modal-tab-btn flex-1 cursor-pointer rounded-xl px-2 py-1.5 text-[11px] font-bold transition text-slate-600 hover:bg-slate-900/5">Leaderboard</button>
+            <button type="button" data-tab="style" class="modal-tab-btn flex-1 cursor-pointer rounded-xl px-2 py-1.5 text-[11px] font-bold transition text-slate-600 hover:bg-slate-900/5">Gaya &amp; Grafis</button>
           </div>
 
           <div class="custom-scroll flex-1 overflow-y-auto p-5">
@@ -490,6 +566,87 @@ export class GameHud {
                 <div class="rounded-xl bg-slate-900/[0.03] p-4 text-center text-slate-500">Memuat leaderboard...</div>
               </div>
             </div>
+
+            <!-- TAB GAYA & GRAFIS -->
+            <div id="tab-style" class="hidden space-y-5">
+              <div>
+                <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600">Tema Glider &amp; Jubah</h3>
+                <div class="mt-2.5 grid grid-cols-2 gap-2">
+                  ${THEME_LIST.map((id) => {
+                    const p = GLIDER_THEMES[id];
+                    const active = id === options.initialTheme;
+                    return `
+                      <button
+                        type="button"
+                        data-theme="${id}"
+                        data-active="${active}"
+                        class="flex cursor-pointer items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left transition ${
+                          active
+                            ? 'border-teal-700 bg-teal-50/90 ring-2 ring-teal-700/20'
+                            : 'border-slate-200/90 bg-white/75 hover:bg-white'
+                        }"
+                      >
+                        <span class="text-xs font-bold text-slate-800">${p.label}</span>
+                        <span class="flex items-center -space-x-1">
+                          <span class="h-4 w-4 rounded-full border border-white shadow-xs" style="background:${p.tunic}"></span>
+                          <span class="h-4 w-4 rounded-full border border-white shadow-xs" style="background:${p.cape}"></span>
+                          <span class="h-4 w-4 rounded-full border border-white shadow-xs" style="background:${p.wing}"></span>
+                        </span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <div>
+                <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600">Kualitas Grafis</h3>
+                <div class="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-quality="high"
+                    class="cursor-pointer rounded-2xl border px-3 py-2.5 text-left transition ${
+                      options.initialQuality === 'high'
+                        ? 'border-teal-700 bg-teal-700 text-white'
+                        : 'border-slate-200 bg-white/75 text-slate-700 hover:bg-white'
+                    }"
+                  >
+                    <div class="text-xs font-bold">Tinggi</div>
+                    <div class="text-[10px] opacity-80">Raymarch + Bloom + IBL</div>
+                  </button>
+                  <button
+                    type="button"
+                    data-quality="medium"
+                    class="cursor-pointer rounded-2xl border px-3 py-2.5 text-left transition ${
+                      options.initialQuality === 'medium'
+                        ? 'border-teal-700 bg-teal-700 text-white'
+                        : 'border-slate-200 bg-white/75 text-slate-700 hover:bg-white'
+                    }"
+                  >
+                    <div class="text-xs font-bold">Sedang</div>
+                    <div class="text-[10px] opacity-80">Hemat GPU &amp; Baterai</div>
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white/70 px-4 py-3">
+                <div>
+                  <div class="text-xs font-bold text-slate-800">Ghost Speedrun Rekor</div>
+                  <div class="text-[11px] text-slate-500">Tampilkan siluet rekor terbaikmu</div>
+                </div>
+                <button
+                  id="btn-toggle-ghost"
+                  type="button"
+                  data-enabled="${options.initialShowGhost}"
+                  class="cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                    options.initialShowGhost
+                      ? 'bg-teal-700 text-white'
+                      : 'bg-slate-200 text-slate-600'
+                  }"
+                >
+                  ${options.initialShowGhost ? 'Aktif' : 'Nonaktif'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -497,17 +654,23 @@ export class GameHud {
 
     this.startOverlay = this.root.querySelector('#start-overlay')!;
     this.gameplayHud = this.root.querySelector('#gameplay-hud')!;
+    this.photoBar = this.root.querySelector('#photo-bar')!;
     this.crystalText = this.root.querySelector('#hud-crystals')!;
     this.timerText = this.root.querySelector('#hud-timer')!;
     this.islandText = this.root.querySelector('#hud-island')!;
     this.beaconBadge = this.root.querySelector('#hud-beacon-badge')!;
     this.objectCountText = this.root.querySelector('#hud-build-count')!;
 
+    this.compassPill = this.root.querySelector('#compass-pill')!;
+    this.compassArrow = this.root.querySelector('#compass-arrow')!;
+    this.compassLabel = this.root.querySelector('#compass-label')!;
+
     this.clockIcon = this.root.querySelector('#hud-clock-icon')!;
     this.clockText = this.root.querySelector('#hud-clock-text')!;
     this.timeSlider = this.root.querySelector('#time-slider')!;
     this.autoCycleBtn = this.root.querySelector('#btn-auto-cycle')!;
     this.muteBtn = this.root.querySelector('#btn-mute')!;
+    this.musicBtn = this.root.querySelector('#btn-music')!;
     this.rotateBtn = this.root.querySelector('#btn-rotate')!;
     this.mobileActionBtn = this.root.querySelector('#btn-mobile-action')!;
     this.mobileJumpBtn = this.root.querySelector('#btn-mobile-jump')!;
@@ -533,19 +696,25 @@ export class GameHud {
     this.submitScoreStatus = this.root.querySelector('#submit-score-status')!;
     this.finalTimeText = this.root.querySelector('#final-time-text')!;
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
-      const tool = btn.dataset.tool as BuildTool;
-      this.toolButtons.set(tool, btn);
-    });
+    this.ghostToggleBtn = this.root.querySelector('#btn-toggle-ghost')!;
 
+    this.root.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
+      this.toolButtons.set(btn.dataset.tool as BuildTool, btn);
+    });
     this.root.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
-      const tab = btn.dataset.tab as ModalTab;
-      this.modalTabBtns.set(tab, btn);
+      this.modalTabBtns.set(btn.dataset.tab as ModalTab, btn);
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((btn) => {
+      this.themeBtns.set(btn.dataset.theme as GliderThemeId, btn);
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      this.qualityBtns.set(btn.dataset.quality as GraphicsQuality, btn);
     });
 
     this.modalTabPanels.set('save', this.root.querySelector('#tab-save')!);
     this.modalTabPanels.set('load', this.root.querySelector('#tab-load')!);
     this.modalTabPanels.set('leaderboard', this.root.querySelector('#tab-leaderboard')!);
+    this.modalTabPanels.set('style', this.root.querySelector('#tab-style')!);
   }
 
   private bindEvents(): void {
@@ -570,8 +739,7 @@ export class GameHud {
     });
 
     this.autoCycleBtn.addEventListener('click', () => {
-      const current = this.autoCycleBtn.dataset.active === 'true';
-      const next = !current;
+      const next = this.autoCycleBtn.dataset.active !== 'true';
       this.autoCycleBtn.dataset.active = String(next);
       this.autoCycleBtn.className = next
         ? 'cursor-pointer rounded-lg bg-teal-700 px-2 py-0.5 text-[11px] font-bold text-white transition'
@@ -582,6 +750,23 @@ export class GameHud {
     this.muteBtn.addEventListener('click', () => {
       const muted = this.callbacks.onToggleMute();
       this.muteBtn.textContent = muted ? '🔇' : '🔊';
+    });
+
+    this.musicBtn.addEventListener('click', () => {
+      const enabled = this.callbacks.onToggleMusic();
+      this.musicBtn.textContent = enabled ? '🎵' : '🔕';
+    });
+
+    this.root.querySelector('#btn-photo-mode')?.addEventListener('click', () => {
+      this.callbacks.onTogglePhotoMode();
+    });
+
+    this.root.querySelector('#btn-exit-photo')?.addEventListener('click', () => {
+      this.callbacks.onTogglePhotoMode();
+    });
+
+    this.root.querySelector('#btn-take-snapshot')?.addEventListener('click', () => {
+      this.callbacks.onTakeSnapshot();
     });
 
     this.root.querySelector('#btn-respawn')?.addEventListener('click', () => {
@@ -602,6 +787,42 @@ export class GameHud {
 
     this.modalTabBtns.forEach((btn, tab) => {
       btn.addEventListener('click', () => this.switchModalTab(tab));
+    });
+
+    // Style & Graphics controls
+    this.themeBtns.forEach((btn, theme) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onThemeSelect(theme);
+        this.themeBtns.forEach((b, k) => {
+          const active = k === theme;
+          b.dataset.active = String(active);
+          b.className = active
+            ? 'flex cursor-pointer items-center justify-between rounded-2xl border border-teal-700 bg-teal-50/90 px-3.5 py-2.5 text-left ring-2 ring-teal-700/20 transition'
+            : 'flex cursor-pointer items-center justify-between rounded-2xl border border-slate-200/90 bg-white/75 px-3.5 py-2.5 text-left transition hover:bg-white';
+        });
+      });
+    });
+
+    this.qualityBtns.forEach((btn, q) => {
+      btn.addEventListener('click', () => {
+        this.callbacks.onQualitySelect(q);
+        this.qualityBtns.forEach((b, k) => {
+          const active = k === q;
+          b.className = active
+            ? 'cursor-pointer rounded-2xl border border-teal-700 bg-teal-700 px-3 py-2.5 text-left text-white transition'
+            : 'cursor-pointer rounded-2xl border border-slate-200 bg-white/75 px-3 py-2.5 text-left text-slate-700 transition hover:bg-white';
+        });
+      });
+    });
+
+    this.ghostToggleBtn.addEventListener('click', () => {
+      const next = this.ghostToggleBtn.dataset.enabled !== 'true';
+      this.ghostToggleBtn.dataset.enabled = String(next);
+      this.ghostToggleBtn.textContent = next ? 'Aktif' : 'Nonaktif';
+      this.ghostToggleBtn.className = next
+        ? 'cursor-pointer rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-bold text-white transition'
+        : 'cursor-pointer rounded-xl bg-slate-200 px-3.5 py-1.5 text-xs font-bold text-slate-600 transition';
+      this.callbacks.onToggleGhost(next);
     });
 
     // Save flow
@@ -668,7 +889,6 @@ export class GameHud {
       }
     });
 
-    // Session reset / clear with two-tap confirmation
     const resetBtn = this.root.querySelector<HTMLButtonElement>('#btn-reset-run')!;
     resetBtn.addEventListener('click', () => {
       if (!this.confirmReset) {
@@ -705,7 +925,6 @@ export class GameHud {
       this.callbacks.onClearBuilds();
     });
 
-    // Leaderboard submit
     this.submitScoreBtn.addEventListener('click', async () => {
       if (this.completedTimeMs === null || this.scoreSubmitted) return;
       const name = this.playerNameInput.value.trim() || 'Penjelajah';
@@ -755,13 +974,11 @@ export class GameHud {
         stick.setPointerCapture(e.pointerId);
         updateKnob(e.clientX, e.clientY);
       });
-
       stick.addEventListener('pointermove', (e) => {
         if (!this.stickActive || e.pointerId !== this.stickPointerId) return;
         e.stopPropagation();
         updateKnob(e.clientX, e.clientY);
       });
-
       const endStick = (e: PointerEvent) => {
         if (e.pointerId !== this.stickPointerId) return;
         this.stickActive = false;
@@ -781,13 +998,23 @@ export class GameHud {
       e.stopPropagation();
       this.callbacks.onMobileJumpUp();
     });
-    this.mobileJumpBtn.addEventListener('pointercancel', () => {
-      this.callbacks.onMobileJumpUp();
-    });
+    this.mobileJumpBtn.addEventListener('pointercancel', () => this.callbacks.onMobileJumpUp());
     this.mobileActionBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       this.callbacks.onMobileAction();
     });
+  }
+
+  public setPhotoMode(active: boolean): void {
+    this.photoMode = active;
+    this.gameplayHud.classList.toggle('hidden', active);
+    this.gameplayHud.classList.toggle('flex', !active);
+    this.photoBar.classList.toggle('hidden', !active);
+    this.photoBar.classList.toggle('flex', active);
+  }
+
+  public isPhotoMode(): boolean {
+    return this.photoMode;
   }
 
   public isModalOpen(): boolean {
@@ -813,8 +1040,8 @@ export class GameHud {
     this.modalTabBtns.forEach((btn, key) => {
       const active = key === tab;
       btn.className = active
-        ? 'modal-tab-btn flex-1 cursor-pointer rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-bold text-white transition'
-        : 'modal-tab-btn flex-1 cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-900/5';
+        ? 'modal-tab-btn flex-1 cursor-pointer rounded-xl bg-teal-700 px-2 py-1.5 text-[11px] font-bold text-white transition'
+        : 'modal-tab-btn flex-1 cursor-pointer rounded-xl px-2 py-1.5 text-[11px] font-bold text-slate-600 transition hover:bg-slate-900/5';
     });
     this.modalTabPanels.forEach((panel, key) => {
       panel.classList.toggle('hidden', key !== tab);
@@ -894,6 +1121,7 @@ export class GameHud {
     objectCount: number;
     hour: number;
     autoCycle: boolean;
+    compass?: { label: string; distance: number; angleDeg: number } | null;
   }): void {
     this.crystalText.textContent = `${opts.crystals} / ${opts.totalCrystals}`;
     this.timerText.textContent = formatTimeMs(opts.timerMs);
@@ -902,6 +1130,15 @@ export class GameHud {
 
     this.beaconBadge.classList.toggle('hidden', !opts.beaconActive);
     this.beaconBadge.classList.toggle('inline-flex', opts.beaconActive);
+
+    if (opts.compass) {
+      this.compassPill.classList.remove('opacity-50');
+      this.compassArrow.style.transform = `rotate(${opts.compass.angleDeg.toFixed(1)}deg)`;
+      this.compassLabel.textContent = `${Math.round(opts.compass.distance)}m • ${opts.compass.label}`;
+    } else {
+      this.compassPill.classList.add('opacity-50');
+      this.compassLabel.textContent = 'Menara Cahaya Aktif ✦';
+    }
 
     if (opts.autoCycle && document.activeElement !== this.timeSlider) {
       this.timeSlider.value = opts.hour.toFixed(1);
@@ -921,6 +1158,7 @@ export class GameHud {
   }
 
   public showToast(message: string): void {
+    if (this.photoMode) return;
     const el = document.createElement('div');
     el.className =
       'animate-toast-pop glass-panel rounded-full px-4 py-1.5 text-xs font-bold text-slate-800 shadow-md';

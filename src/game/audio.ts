@@ -9,14 +9,37 @@ const PENTATONIC_FREQ = [
   1318.51, // E6
 ];
 
+// Bright daytime progression (Cmaj7 -> Fmaj7 -> Am7 -> G6)
+const DAY_CHORDS: number[][] = [
+  [261.63, 329.63, 392.0, 493.88],
+  [220.0, 261.63, 329.63, 392.0],
+  [174.61, 220.0, 261.63, 329.63],
+  [196.0, 246.94, 293.66, 329.63],
+];
+
+// Serene nocturnal progression (Am9 -> Fmaj7 -> Dm9 -> Em7)
+const NIGHT_CHORDS: number[][] = [
+  [220.0, 261.63, 329.63, 493.88],
+  [174.61, 220.0, 329.63, 392.0],
+  [146.83, 220.0, 261.63, 329.63],
+  [164.81, 246.94, 293.66, 392.0],
+];
+
 export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+
   private muted = false;
+  private musicEnabled = true;
   private unlocked = false;
+
+  private chordTimer = 0.5;
+  private pluckTimer = 0.8;
+  private chordIndex = 0;
 
   public unlock(): void {
     if (this.unlocked) {
@@ -27,7 +50,9 @@ export class ProceduralAudio {
     }
 
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
 
       this.ctx = new AudioCtx();
@@ -35,7 +60,10 @@ export class ProceduralAudio {
       this.masterGain.gain.value = this.muted ? 0 : 0.72;
       this.masterGain.connect(this.ctx.destination);
 
-      // Build reusable 2-second white noise buffer
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = this.musicEnabled ? 0.34 : 0.0;
+      this.musicGain.connect(this.masterGain);
+
       const sampleRate = this.ctx.sampleRate;
       const length = sampleRate * 2;
       this.noiseBuffer = this.ctx.createBuffer(1, length, sampleRate);
@@ -44,7 +72,6 @@ export class ProceduralAudio {
         data[i] = Math.random() * 2 - 1;
       }
 
-      // Continuous soft wind loop through bandpass filter
       const windSource = this.ctx.createBufferSource();
       windSource.buffer = this.noiseBuffer;
       windSource.loop = true;
@@ -67,7 +94,7 @@ export class ProceduralAudio {
       }
       this.unlocked = true;
     } catch {
-      // Fail silently if Web Audio is unavailable
+      // Fail silently
     }
   }
 
@@ -85,6 +112,89 @@ export class ProceduralAudio {
   public toggleMute(): boolean {
     this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  public isMusicEnabled(): boolean {
+    return this.musicEnabled;
+  }
+
+  public setMusicEnabled(enabled: boolean): void {
+    this.musicEnabled = enabled;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(enabled ? 0.34 : 0.0, this.ctx.currentTime, 0.18);
+    }
+  }
+
+  public toggleMusic(): boolean {
+    this.setMusicEnabled(!this.musicEnabled);
+    return this.musicEnabled;
+  }
+
+  public updateMusic(dt: number, nightFactor: number): void {
+    if (!this.ctx || !this.musicGain || this.muted || !this.musicEnabled) return;
+    if (this.ctx.state !== 'running') return;
+
+    const prog = nightFactor > 0.55 ? NIGHT_CHORDS : DAY_CHORDS;
+
+    this.chordTimer -= dt;
+    if (this.chordTimer <= 0) {
+      this.chordTimer = nightFactor > 0.55 ? 5.6 : 4.4;
+      const chord = prog[this.chordIndex % prog.length];
+      this.chordIndex = (this.chordIndex + 1) % prog.length;
+      this.playPadChord(chord, this.chordTimer + 1.2);
+    }
+
+    this.pluckTimer -= dt;
+    if (this.pluckTimer <= 0) {
+      this.pluckTimer = 0.95 + Math.random() * 1.45;
+      const chord = prog[(this.chordIndex + prog.length - 1) % prog.length];
+      const baseNote = chord[Math.floor(Math.random() * chord.length)];
+      const freq = Math.random() > 0.38 ? baseNote * 2 : baseNote * 4;
+      this.playKalimbaNote(freq, nightFactor > 0.55 ? 0.075 : 0.095);
+    }
+  }
+
+  private playPadChord(freqs: number[], duration: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 620;
+    filter.connect(this.musicGain);
+
+    for (const f of freqs) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.06, now + 1.25);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(now);
+      osc.stop(now + duration + 0.15);
+    }
+  }
+
+  private playKalimbaNote(freq: number, peak: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
+
+    osc.connect(gain);
+    gain.connect(this.musicGain);
+    osc.start(now);
+    osc.stop(now + 1.55);
   }
 
   public updateWind(speed: number, isGliding: boolean, inUpdraft: boolean): void {
@@ -124,6 +234,51 @@ export class ProceduralAudio {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.21);
+  }
+
+  public playLandDust(impactSpeed: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const strength = Math.min(1, impactSpeed / 18);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(240 + strength * 180, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.08 + strength * 0.1, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.18);
+  }
+
+  public playBoostRing(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.045;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.16, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.45);
+    });
   }
 
   public playGliderOpen(open: boolean): void {
@@ -172,7 +327,6 @@ export class ProceduralAudio {
     const idx = Math.max(0, Math.min(PENTATONIC_FREQ.length - 1, collectedCount - 1));
     const baseFreq = PENTATONIC_FREQ[idx];
 
-    // Main crystalline bell
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
@@ -185,7 +339,6 @@ export class ProceduralAudio {
     osc.start(now);
     osc.stop(now + 0.75);
 
-    // Shimmer octave overtone
     const over = this.ctx.createOscillator();
     const oGain = this.ctx.createGain();
     over.type = 'triangle';
@@ -202,7 +355,6 @@ export class ProceduralAudio {
   public playBeaconChord(): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
-    // Rich ascending Cmaj9 victory chord
     const notes = [261.63, 392.0, 493.88, 587.33, 659.25, 783.99];
     notes.forEach((freq, i) => {
       if (!this.ctx || !this.masterGain) return;
