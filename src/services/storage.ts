@@ -1,6 +1,6 @@
 import { PlacedObject } from '../game/builder';
 import { GhostSample } from '../game/ghost';
-import { GliderThemeId } from '../game/player';
+import { CharacterId, GliderThemeId } from '../game/player';
 import { GraphicsQuality } from '../game/scene';
 
 export interface SavedWorldState {
@@ -14,6 +14,11 @@ export interface SavedWorldState {
   gliderTheme: GliderThemeId;
   quality: GraphicsQuality;
   showGhost: boolean;
+  activeCharacter: CharacterId;
+  unlockedWaypoints: string[];
+  openedChests: string[];
+  aetherGems: number;
+  offeredCrystals: number;
   updatedAt: string;
 }
 
@@ -31,6 +36,7 @@ const LOCAL_LEADERBOARD_KEY = 'aetheris_local_leaderboard_v1';
 const BEST_GHOST_KEY = 'aetheris_best_ghost_v1';
 
 const VALID_THEMES = new Set<string>(['classic', 'sakura', 'sunset', 'night']);
+const VALID_CHARS = new Set<string>(['kael', 'lyra', 'sora']);
 
 const DEFAULT_STATE: SavedWorldState = {
   title: 'Pulau Aetheris',
@@ -43,6 +49,11 @@ const DEFAULT_STATE: SavedWorldState = {
   gliderTheme: 'classic',
   quality: 'high',
   showGhost: true,
+  activeCharacter: 'kael',
+  unlockedWaypoints: ['wp_utama'],
+  openedChests: [],
+  aetherGems: 0,
+  offeredCrystals: 0,
   updatedAt: new Date().toISOString(),
 };
 
@@ -64,6 +75,10 @@ export function loadLocalWorld(): SavedWorldState {
       ? (parsed.gliderTheme as GliderThemeId)
       : 'classic';
     const quality: GraphicsQuality = parsed.quality === 'medium' ? 'medium' : 'high';
+    const activeCharacter: CharacterId =
+      typeof parsed.activeCharacter === 'string' && VALID_CHARS.has(parsed.activeCharacter)
+        ? (parsed.activeCharacter as CharacterId)
+        : 'kael';
 
     return {
       title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : DEFAULT_STATE.title,
@@ -76,6 +91,11 @@ export function loadLocalWorld(): SavedWorldState {
       gliderTheme: theme,
       quality,
       showGhost: parsed.showGhost === undefined ? true : Boolean(parsed.showGhost),
+      activeCharacter,
+      unlockedWaypoints: Array.isArray(parsed.unlockedWaypoints) ? parsed.unlockedWaypoints : ['wp_utama'],
+      openedChests: Array.isArray(parsed.openedChests) ? parsed.openedChests : [],
+      aetherGems: typeof parsed.aetherGems === 'number' ? Math.max(0, parsed.aetherGems) : 0,
+      offeredCrystals: typeof parsed.offeredCrystals === 'number' ? Math.max(0, parsed.offeredCrystals) : 0,
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
     };
   } catch {

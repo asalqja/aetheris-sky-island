@@ -170,6 +170,7 @@ export class GameWorld {
   public readonly group = new THREE.Group();
   public readonly walkableMeshes: THREE.Object3D[] = [];
   public readonly buildableSurfaces: THREE.Object3D[] = [];
+  public readonly climbableMeshes: THREE.Object3D[] = [];
   public readonly islands: IslandMeta[] = [];
   public readonly updrafts: UpdraftZone[] = [];
   public readonly speedRings: SpeedRing[] = [];
@@ -313,6 +314,8 @@ export class GameWorld {
     rockMesh.castShadow = true;
     rockMesh.receiveShadow = true;
     islandGroup.add(rockMesh);
+    this.climbableMeshes.push(rockMesh);
+    this.climbableMeshes.push(topMesh);
 
     // Extra sculpted rock spire clusters under larger islands
     if (opts.radius >= 9) {
@@ -502,7 +505,13 @@ export class GameWorld {
 
     const innerPad = new THREE.Mesh(
       new THREE.CylinderGeometry(1.25, 1.35, 0.22, 10),
-      createCrystalMaterial('#59dce6')
+      new THREE.MeshStandardMaterial({
+        color: '#4eaec4',
+        emissive: '#1e6e80',
+        emissiveIntensity: 0.22,
+        roughness: 0.52,
+        metalness: 0.1,
+      })
     );
     innerPad.position.set(0, 0.1, 6);
     innerPad.receiveShadow = true;
@@ -601,6 +610,7 @@ export class GameWorld {
     jurang.add(outcrop);
     this.walkableMeshes.push(outcrop);
     this.buildableSurfaces.push(outcrop);
+    this.climbableMeshes.push(outcrop);
 
     const stepSlab = new THREE.Mesh(
       new THREE.BoxGeometry(2.1, 0.78, 2.0),
@@ -779,6 +789,7 @@ export class GameWorld {
     runeStone.position.set(0, 1.65, -1.6);
     runeStone.castShadow = true;
     batu.add(runeStone);
+    this.climbableMeshes.push(runeStone);
 
     const runeGlow = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), createCrystalMaterial('#5af2ea'));
     runeGlow.position.set(0, 3.7, -1.6);
@@ -884,6 +895,7 @@ export class GameWorld {
     body.receiveShadow = true;
     body.castShadow = true;
     group.add(body);
+    this.climbableMeshes.push(body);
 
     for (let i = 0; i < 4; i++) {
       const angle = (i / 4) * Math.PI * 2 + Math.PI / 4;

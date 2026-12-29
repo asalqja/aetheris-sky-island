@@ -3,6 +3,10 @@ export interface InputCallbacks {
   onRespawn?: () => void;
   onToggleBuild?: () => void;
   onRotate?: () => void;
+  onSkill?: () => void;
+  onInteract?: () => void;
+  onToggleMap?: () => void;
+  onEscape?: () => void;
   onTogglePhotoMode?: () => void;
   onSelectToolIndex?: (index: number) => void;
   onCanvasClick?: (clientX: number, clientY: number) => void;
@@ -196,6 +200,18 @@ export class InputManager {
         break;
       case 'KeyQ':
         this.callbacks.onRotate?.();
+        break;
+      case 'KeyE':
+        this.callbacks.onSkill?.();
+        break;
+      case 'KeyF':
+        this.callbacks.onInteract?.();
+        break;
+      case 'KeyM':
+        this.callbacks.onToggleMap?.();
+        break;
+      case 'Escape':
+        this.callbacks.onEscape?.();
         break;
       case 'KeyP':
         this.callbacks.onTogglePhotoMode?.();

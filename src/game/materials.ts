@@ -426,7 +426,7 @@ float terGrassMask = smoothstep(0.64, 0.85, terSlope + (terN - 0.5) * 0.16);
 float terRimMask = smoothstep(0.36, 0.68, terSlope) * (1.0 - terGrassMask);
 vec3 terRock = mix(uRockColor, uStrataColor, terStrata * 0.48) * (0.86 + terDetail * 0.24);
 vec3 terRim = uRimColor * (0.88 + terN * 0.22);
-vec3 terGrass = uGrassColor * (0.88 + terN * 0.24 + (terDetail - 0.5) * 0.1);
+vec3 terGrass = uGrassColor * (0.92 + terN * 0.24 + (terDetail - 0.5) * 0.1);
 vec3 terCol = mix(terRock, terRim, terRimMask);
 terCol = mix(terCol, terGrass, terGrassMask);
 diffuseColor.rgb *= terCol;`
@@ -564,3 +564,64 @@ export function createFabricMaterial(
     side,
   });
 }
+
+export function createAnimeCharacterMaterial(
+  color: string | number,
+  rimColor: string | number = '#fff6df',
+  side: THREE.Side = THREE.FrontSide
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.62,
+    metalness: 0.04,
+    envMapIntensity: 0.72,
+    side,
+  });
+
+  const rim = new THREE.Color(rimColor);
+  mat.customProgramCacheKey = () => `aetheris-anime-cel-v1-${side}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = { value: rim };
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uRimColor;`
+      )
+      .replace(
+        '#include <transmission_fragment>',
+        `#include <transmission_fragment>
+float celLum = dot(totalDiffuse, vec3(0.299, 0.587, 0.114));
+float celBand = 1.0;
+if (celLum > 0.002) {
+  float stepped = mix(0.42, 0.72, smoothstep(0.08, 0.24, celLum));
+  stepped = mix(stepped, 1.08, smoothstep(0.48, 0.68, celLum));
+  celBand = clamp(stepped / max(celLum, 0.05), 0.72, 1.38);
+}
+totalDiffuse = mix(totalDiffuse, totalDiffuse * celBand, 0.62);
+float rimDot = 1.0 - max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0);
+float rimLight = pow(clamp(rimDot, 0.0, 1.0), 3.0) * 0.44;
+totalSpecular += uRimColor * rimLight;`
+      );
+  };
+
+  return mat;
+}
+
+export function addAnimeOutline(
+  mesh: THREE.Mesh,
+  scale = 1.055,
+  color: string | number = '#241e30'
+): THREE.Mesh {
+  const outlineMat = new THREE.MeshBasicMaterial({
+    color,
+    side: THREE.BackSide,
+  });
+  const outline = new THREE.Mesh(mesh.geometry, outlineMat);
+  outline.scale.setScalar(scale);
+  outline.castShadow = false;
+  outline.receiveShadow = false;
+  mesh.add(outline);
+  return outline;
+}
+

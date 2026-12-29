@@ -180,3 +180,35 @@
 .beacon-badge-active {
   animation: pulseBeacon 2.2s ease-in-out infinite;
 }
+
+.minimap-frame {
+  border: 2.5px solid rgba(255, 252, 240, 0.92);
+  box-shadow:
+    0 10px 26px -8px rgba(15, 23, 42, 0.42),
+    inset 0 0 0 1px rgba(15, 118, 110, 0.25);
+}
+
+.skill-orb {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.32);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.skill-orb:hover {
+  transform: translateY(-2px) scale(1.04);
+}
+
+.skill-orb:active {
+  transform: scale(0.94);
+}
+
+.damage-pop {
+  font-family: var(--font-display);
+  text-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.72),
+    0 0 2px rgba(15, 23, 42, 0.9);
+  letter-spacing: 0.01em;
+}
+

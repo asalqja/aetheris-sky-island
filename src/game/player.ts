@@ -1,9 +1,81 @@
 import * as THREE from 'three';
 import { InputManager } from './input';
 import { SpeedRing, UpdraftZone } from './world';
-import { createFabricMaterial, createWoodMaterial } from './materials';
+import {
+  addAnimeOutline,
+  createAnimeCharacterMaterial,
+  createGoldMaterial,
+} from './materials';
 
+export type ElementType = 'anemo' | 'pyro' | 'hydro';
+export type CharacterId = 'kael' | 'lyra' | 'sora';
 export type GliderThemeId = 'classic' | 'sakura' | 'sunset' | 'night';
+
+export interface CharacterSpec {
+  id: CharacterId;
+  name: string;
+  title: string;
+  element: ElementType;
+  elementColor: string;
+  coat: string;
+  trim: string;
+  hair: string;
+  wing: string;
+  wingTip: string;
+  blade: string;
+  skillName: string;
+  burstName: string;
+}
+
+export const PARTY_CHARACTERS: Record<CharacterId, CharacterSpec> = {
+  kael: {
+    id: 'kael',
+    name: 'Kael',
+    title: 'Pengelana Angin',
+    element: 'anemo',
+    elementColor: '#36d6b4',
+    coat: '#257c7f',
+    trim: '#f5efe2',
+    hair: '#323a4f',
+    wing: '#eefcf9',
+    wingTip: '#36d6b4',
+    blade: '#7af5e2',
+    skillName: 'Gale Vortex',
+    burstName: 'Tempest Eye',
+  },
+  lyra: {
+    id: 'lyra',
+    name: 'Lyra',
+    title: 'Penjaga Bara',
+    element: 'pyro',
+    elementColor: '#ff6b4a',
+    coat: '#b83232',
+    trim: '#ffe8d6',
+    hair: '#a84f26',
+    wing: '#fff4ec',
+    wingTip: '#ff6b4a',
+    blade: '#ff9466',
+    skillName: 'Blazing Crescent',
+    burstName: 'Dawn Phoenix',
+  },
+  sora: {
+    id: 'sora',
+    name: 'Sora',
+    title: 'Penyanyi Samudra',
+    element: 'hydro',
+    elementColor: '#38bdf8',
+    coat: '#20559c',
+    trim: '#e6f5ff',
+    hair: '#1e3a6e',
+    wing: '#f0f8ff',
+    wingTip: '#38bdf8',
+    blade: '#7dd3fc',
+    skillName: 'Tidal Blossom',
+    burstName: 'Celestial Cascade',
+  },
+};
+
+export const PARTY_ORDER: CharacterId[] = ['kael', 'lyra', 'sora'];
 
 export interface GliderThemePalette {
   id: GliderThemeId;
@@ -23,7 +95,7 @@ export const GLIDER_THEMES: Record<GliderThemeId, GliderThemePalette> = {
     scarf: '#e88a4a',
     cape: '#e07a5f',
     wing: '#fff4de',
-    stripe: '#e07a5f',
+    stripe: '#36d6b4',
   },
   sakura: {
     id: 'sakura',
@@ -41,7 +113,7 @@ export const GLIDER_THEMES: Record<GliderThemeId, GliderThemePalette> = {
     scarf: '#ffd166',
     cape: '#f08a4b',
     wing: '#fff1d6',
-    stripe: '#d94f3d',
+    stripe: '#ff6b4a',
   },
   night: {
     id: 'night',
@@ -50,7 +122,7 @@ export const GLIDER_THEMES: Record<GliderThemeId, GliderThemePalette> = {
     scarf: '#63f2e8',
     cape: '#3b5998',
     wing: '#dbeafe',
-    stripe: '#38d9e8',
+    stripe: '#38bdf8',
   },
 };
 
@@ -60,14 +132,8 @@ export interface PlayerCallbacks {
   onGliderToggle?: (open: boolean) => void;
   onSpeedRing?: (ringPos: THREE.Vector3) => void;
   onRespawn?: (reason: 'fall' | 'manual') => void;
-}
-
-function pbrMat(color: string | number, roughness = 0.85, metalness = 0.05): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness,
-    metalness,
-  });
+  onClimbStep?: () => void;
+  onDamaged?: (hp: number, maxHp: number) => void;
 }
 
 const SPAWN_POS = new THREE.Vector3(0, 1.0, 6);
@@ -84,30 +150,54 @@ export class PlayerController {
 
   public isGrounded = true;
   public isGliding = false;
+  public isClimbing = false;
   public isInUpdraft = false;
   public horizontalSpeed = 0;
+
+  // Stamina & HP
+  public stamina = 100;
+  public maxStamina = 100;
+  public staminaDepleted = false;
+  public hp = 100;
+  public maxHp = 100;
+  public activeCharacter: CharacterId = 'kael';
+
+  private staminaRegenDelay = 0;
+  private dashTimer = 0;
+  private wasSprintHeld = false;
+  private climbStepTimer = 0;
+  private hurtFlashTimer = 0;
+  private attackSwingTimer = 0;
+  private attackComboDir = 1;
 
   private readonly bodyTiltGroup = new THREE.Group();
   private readonly leftLegPivot = new THREE.Group();
   private readonly rightLegPivot = new THREE.Group();
   private readonly leftArmPivot = new THREE.Group();
   private readonly rightArmPivot = new THREE.Group();
+  private readonly weaponPivot = new THREE.Group();
   private readonly capeSegments: THREE.Group[] = [];
   private readonly gliderGroup = new THREE.Group();
+  private readonly ponytailGroup = new THREE.Group();
+  private readonly visionOrbMat!: THREE.MeshStandardMaterial;
 
   private readonly leftWingTipAnchor = new THREE.Object3D();
   private readonly rightWingTipAnchor = new THREE.Object3D();
 
-  private tunicMat!: THREE.MeshStandardMaterial;
-  private armMat!: THREE.MeshStandardMaterial;
-  private scarfMat!: THREE.MeshStandardMaterial;
+  private coatMat!: THREE.MeshStandardMaterial;
+  private trimMat!: THREE.MeshStandardMaterial;
+  private hairMat!: THREE.MeshStandardMaterial;
   private capeMat!: THREE.MeshStandardMaterial;
-  private wingMat!: THREE.MeshStandardMaterial;
-  private stripeMat!: THREE.MeshStandardMaterial;
+  private wingBaseMat!: THREE.MeshStandardMaterial;
+  private wingTipMat!: THREE.MeshStandardMaterial;
+  private bladeMat!: THREE.MeshStandardMaterial;
+  private gliderThemeOverride: GliderThemeId | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly downVec = new THREE.Vector3(0, -1, 0);
   private readonly rayOrigin = new THREE.Vector3();
+  private readonly climbRayDir = new THREE.Vector3();
+  private readonly climbNormal = new THREE.Vector3(0, 0, 1);
   private readonly footOffsets = [
     [0, 0],
     [0.32, 0],
@@ -119,6 +209,7 @@ export class PlayerController {
   private readonly camTarget = new THREE.Vector3(0, 2.2, 6);
   private readonly desiredCamPos = new THREE.Vector3();
   private readonly desiredLookAt = new THREE.Vector3();
+  private readonly projVec = new THREE.Vector3();
 
   private facingYaw = Math.PI;
   private bankAngle = 0;
@@ -134,7 +225,14 @@ export class PlayerController {
 
   constructor(scene: THREE.Scene, callbacks: PlayerCallbacks = {}) {
     this.callbacks = callbacks;
+    this.visionOrbMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      emissive: '#36d6b4',
+      emissiveIntensity: 1.9,
+      roughness: 0.15,
+    });
     this.buildCharacterMesh();
+    this.setCharacter('kael');
     this.group.position.copy(this.position);
     this.group.rotation.y = this.facingYaw;
     scene.add(this.group);
@@ -144,14 +242,74 @@ export class PlayerController {
     this.callbacks = { ...this.callbacks, ...callbacks };
   }
 
+  public setMaxStamina(max: number): void {
+    const clamped = Math.max(100, Math.min(200, Math.round(max)));
+    const delta = Math.max(0, clamped - this.maxStamina);
+    this.maxStamina = clamped;
+    this.stamina = Math.min(this.maxStamina, this.stamina + delta + 40);
+  }
+
+  public setCharacter(id: CharacterId): void {
+    this.activeCharacter = id;
+    const spec = PARTY_CHARACTERS[id] ?? PARTY_CHARACTERS.kael;
+    this.coatMat.color.set(spec.coat);
+    this.trimMat.color.set(spec.trim);
+    this.hairMat.color.set(spec.hair);
+    this.capeMat.color.set(spec.coat).offsetHSL(0, 0.08, -0.04);
+    this.visionOrbMat.emissive.set(spec.elementColor);
+    this.bladeMat.emissive.set(spec.elementColor);
+    this.bladeMat.color.set(spec.blade);
+    this.ponytailGroup.visible = id === 'lyra' || id === 'sora';
+
+    if (this.gliderThemeOverride) {
+      this.applyGliderThemeColors(this.gliderThemeOverride);
+    } else {
+      this.wingBaseMat.color.set(spec.wing);
+      this.wingTipMat.color.set(spec.wingTip);
+    }
+  }
+
   public setTheme(themeId: GliderThemeId): void {
+    this.gliderThemeOverride = themeId;
+    this.applyGliderThemeColors(themeId);
+  }
+
+  private applyGliderThemeColors(themeId: GliderThemeId): void {
     const p = GLIDER_THEMES[themeId] ?? GLIDER_THEMES.classic;
-    this.tunicMat.color.set(p.tunic);
-    this.armMat.color.set(p.tunic).offsetHSL(0, 0, 0.04);
-    this.scarfMat.color.set(p.scarf);
+    this.wingBaseMat.color.set(p.wing);
+    this.wingTipMat.color.set(p.stripe);
     this.capeMat.color.set(p.cape);
-    this.wingMat.color.set(p.wing);
-    this.stripeMat.color.set(p.stripe);
+  }
+
+  public triggerAttackSwing(comboStep: number): void {
+    this.attackSwingTimer = 0.28;
+    this.attackComboDir = comboStep % 2 === 0 ? 1 : -1;
+  }
+
+  public takeDamage(amount: number): void {
+    if (this.hurtFlashTimer > 0) return;
+    this.hp = Math.max(0, Math.round(this.hp - amount));
+    this.hurtFlashTimer = 0.45;
+    this.callbacks.onDamaged?.(this.hp, this.maxHp);
+    if (this.hp <= 0) {
+      this.hp = this.maxHp;
+      this.respawn('manual');
+    }
+  }
+
+  public heal(amount: number): void {
+    this.hp = Math.min(this.maxHp, Math.round(this.hp + amount));
+  }
+
+  public teleportTo(target: THREE.Vector3): void {
+    this.position.set(target.x, target.y + 0.85, target.z);
+    this.velocity.set(0, 0, 0);
+    this.isGrounded = false;
+    this.isClimbing = false;
+    this.setGliding(false, false);
+    this.boostTimer = 0;
+    this.stamina = this.maxStamina;
+    this.group.position.copy(this.position);
   }
 
   public getFacingYaw(): number {
@@ -170,110 +328,179 @@ export class PlayerController {
     return true;
   }
 
+  public projectStaminaAnchor(camera: THREE.PerspectiveCamera): { x: number; y: number; visible: boolean } {
+    this.projVec.set(this.position.x, this.position.y + 1.5, this.position.z);
+    this.projVec.project(camera);
+    const visible = this.projVec.z >= -1 && this.projVec.z <= 1;
+    const x = (this.projVec.x * 0.5 + 0.5) * window.innerWidth + 46;
+    const y = (-this.projVec.y * 0.5 + 0.5) * window.innerHeight - 10;
+    return { x, y, visible };
+  }
+
   private buildCharacterMesh(): void {
     this.group.add(this.bodyTiltGroup);
 
-    this.tunicMat = createFabricMaterial('#2a8c8a', THREE.FrontSide);
-    this.armMat = createFabricMaterial('#369e9c', THREE.FrontSide);
-    this.scarfMat = createFabricMaterial('#e88a4a', THREE.FrontSide);
-    this.capeMat = createFabricMaterial('#e07a5f', THREE.DoubleSide);
-    this.wingMat = createFabricMaterial('#fff4de', THREE.DoubleSide);
-    this.stripeMat = createFabricMaterial('#e07a5f', THREE.DoubleSide);
-    const woodMat = createWoodMaterial('#7c5334');
+    this.coatMat = createAnimeCharacterMaterial('#257c7f', '#fff6df');
+    this.trimMat = createAnimeCharacterMaterial('#f5efe2', '#fff9ed');
+    this.hairMat = createAnimeCharacterMaterial('#323a4f', '#dbeafe');
+    this.capeMat = createAnimeCharacterMaterial('#206b6e', '#fff6df', THREE.DoubleSide);
+    this.wingBaseMat = createAnimeCharacterMaterial('#eefcf9', '#ffffff', THREE.DoubleSide);
+    this.wingTipMat = createAnimeCharacterMaterial('#36d6b4', '#e0fffa', THREE.DoubleSide);
+    this.bladeMat = new THREE.MeshStandardMaterial({
+      color: '#7af5e2',
+      emissive: '#36d6b4',
+      emissiveIntensity: 0.75,
+      roughness: 0.16,
+      metalness: 0.6,
+    });
+    const skinMat = createAnimeCharacterMaterial('#fae0c8', '#fff4e8');
+    const bootMat = createAnimeCharacterMaterial('#4a352b', '#d9c5b2');
+    const goldMat = createGoldMaterial();
 
-    // Legs
-    const legGeo = new THREE.BoxGeometry(0.24, 0.56, 0.24);
-    const bootMat = pbrMat('#5e402e', 0.9);
+    // Boots / Legs
+    const legGeo = new THREE.BoxGeometry(0.22, 0.56, 0.22);
     const leftLeg = new THREE.Mesh(legGeo, bootMat);
     leftLeg.position.y = -0.28;
     leftLeg.castShadow = true;
-    this.leftLegPivot.position.set(-0.18, 0.56, 0);
+    addAnimeOutline(leftLeg, 1.08);
+    this.leftLegPivot.position.set(-0.16, 0.56, 0);
     this.leftLegPivot.add(leftLeg);
     this.bodyTiltGroup.add(this.leftLegPivot);
 
     const rightLeg = new THREE.Mesh(legGeo, bootMat);
     rightLeg.position.y = -0.28;
     rightLeg.castShadow = true;
-    this.rightLegPivot.position.set(0.18, 0.56, 0);
+    addAnimeOutline(rightLeg, 1.08);
+    this.rightLegPivot.position.set(0.16, 0.56, 0);
     this.rightLegPivot.add(rightLeg);
     this.bodyTiltGroup.add(this.rightLegPivot);
 
-    // Tunic torso
-    const tunic = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 0.82, 8), this.tunicMat);
-    tunic.position.y = 0.92;
-    tunic.castShadow = true;
-    tunic.receiveShadow = true;
-    this.bodyTiltGroup.add(tunic);
+    // Coat / Tunic Torso with flared anime skirt
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 0.86, 10), this.coatMat);
+    torso.position.y = 0.94;
+    torso.castShadow = true;
+    torso.receiveShadow = true;
+    addAnimeOutline(torso, 1.06);
+    this.bodyTiltGroup.add(torso);
 
-    // Belt
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.41, 0.12, 8), pbrMat('#69452c', 0.9));
-    belt.position.y = 0.72;
+    const skirtTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.47, 0.12, 10), this.trimMat);
+    skirtTrim.position.y = 0.56;
+    this.bodyTiltGroup.add(skirtTrim);
+
+    // Sash & gold buckle
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.37, 0.1, 10), bootMat);
+    belt.position.y = 0.77;
     this.bodyTiltGroup.add(belt);
 
-    // Scarf
-    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.085, 6, 12), this.scarfMat);
-    scarf.rotation.x = Math.PI / 2;
-    scarf.position.y = 1.32;
-    this.bodyTiltGroup.add(scarf);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.08), goldMat);
+    buckle.position.set(0, 0.77, 0.35);
+    this.bodyTiltGroup.add(buckle);
 
-    // Backpack
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.52, 0.24), pbrMat('#94623e', 0.9));
-    pack.position.set(0, 0.98, -0.34);
-    pack.castShadow = true;
-    this.bodyTiltGroup.add(pack);
+    // Glowing Elemental Vision orb on back/waist
+    const visionRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.035, 6, 14), goldMat);
+    visionRing.position.set(0, 0.88, -0.4);
+    this.bodyTiltGroup.add(visionRing);
+
+    const visionOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), this.visionOrbMat);
+    visionOrb.position.set(0, 0.88, -0.4);
+    this.bodyTiltGroup.add(visionOrb);
+
+    // Shoulder collar mantle
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.08, 6, 12), this.trimMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = 1.34;
+    this.bodyTiltGroup.add(collar);
 
     // Arms
-    const armGeo = new THREE.BoxGeometry(0.18, 0.52, 0.18);
-    const leftArm = new THREE.Mesh(armGeo, this.armMat);
+    const armGeo = new THREE.BoxGeometry(0.16, 0.5, 0.16);
+    const leftArm = new THREE.Mesh(armGeo, this.trimMat);
     leftArm.position.y = -0.22;
     leftArm.castShadow = true;
-    this.leftArmPivot.position.set(-0.42, 1.22, 0);
+    addAnimeOutline(leftArm, 1.09);
+    this.leftArmPivot.position.set(-0.38, 1.24, 0);
     this.leftArmPivot.add(leftArm);
     this.bodyTiltGroup.add(this.leftArmPivot);
 
-    const rightArm = new THREE.Mesh(armGeo, this.armMat);
+    const rightArm = new THREE.Mesh(armGeo, this.trimMat);
     rightArm.position.y = -0.22;
     rightArm.castShadow = true;
-    this.rightArmPivot.position.set(0.42, 1.22, 0);
+    addAnimeOutline(rightArm, 1.09);
+    this.rightArmPivot.position.set(0.38, 1.24, 0);
     this.rightArmPivot.add(rightArm);
+
+    // Melee elemental blade in right hand
+    this.weaponPivot.position.set(0.06, -0.44, 0.16);
+    this.weaponPivot.rotation.set(Math.PI / 2 - 0.25, 0, 0);
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.34, 6), bootMat);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.08), goldMat);
+    guard.position.y = 0.16;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.15, 0.03), this.bladeMat);
+    blade.position.y = 0.76;
+    const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.22, 4), this.bladeMat);
+    bladeTip.position.y = 1.44;
+    bladeTip.rotation.y = Math.PI / 4;
+    this.weaponPivot.add(hilt, guard, blade, bladeTip);
+    this.rightArmPivot.add(this.weaponPivot);
     this.bodyTiltGroup.add(this.rightArmPivot);
 
-    // Head
-    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 1), pbrMat('#f5d0b5', 0.8));
-    head.position.y = 1.56;
+    // Anime Head & expressive eyes
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 14, 12), skinMat);
+    head.position.y = 1.62;
     head.castShadow = true;
+    addAnimeOutline(head, 1.05);
     this.bodyTiltGroup.add(head);
 
-    // Eyes
-    const eyeMat = pbrMat('#1e293b', 0.35);
-    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.05), eyeMat);
-    eyeL.position.set(-0.11, 1.58, 0.29);
-    const eyeR = eyeL.clone();
-    eyeR.position.x = 0.11;
-    this.bodyTiltGroup.add(eyeL, eyeR);
+    const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    const pupilMat = new THREE.MeshBasicMaterial({ color: '#1b2438' });
+    for (const side of [-1, 1]) {
+      const ew = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.11, 0.04), eyeWhiteMat);
+      ew.position.set(side * 0.115, 1.61, 0.275);
+      const ep = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.085, 0.045), pupilMat);
+      ep.position.set(side * 0.115, 1.605, 0.282);
+      this.bodyTiltGroup.add(ew, ep);
+    }
 
-    // Explorer hat
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.72, 0.07, 12), pbrMat('#c9954c', 0.86));
-    brim.position.y = 1.79;
-    brim.castShadow = true;
-    this.bodyTiltGroup.add(brim);
+    // Layered anime hair cap + spiky front bangs + rear ponytail
+    const hairCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.335, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      this.hairMat
+    );
+    hairCap.position.set(0, 1.65, -0.02);
+    hairCap.rotation.x = -0.18;
+    addAnimeOutline(hairCap, 1.06);
+    this.bodyTiltGroup.add(hairCap);
 
-    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.46, 10), pbrMat('#b8813b', 0.86));
-    crown.position.y = 2.02;
-    crown.castShadow = true;
-    this.bodyTiltGroup.add(crown);
+    // Front bangs
+    for (let i = -2; i <= 2; i++) {
+      const bang = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 5), this.hairMat);
+      bang.position.set(i * 0.095, 1.77, 0.27 - Math.abs(i) * 0.03);
+      bang.rotation.x = Math.PI - 0.32;
+      bang.rotation.z = -i * 0.14;
+      this.bodyTiltGroup.add(bang);
+    }
 
-    const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.35, 0.08, 10), this.scarfMat);
-    hatBand.position.y = 1.84;
-    this.bodyTiltGroup.add(hatBand);
+    // Top ahoge / hair crest
+    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.28, 5), this.hairMat);
+    crest.position.set(0.03, 2.02, 0.04);
+    crest.rotation.z = -0.35;
+    this.bodyTiltGroup.add(crest);
 
-    // 3-segment hinged cape
+    // Rear ponytail (visible on Lyra & Sora)
+    this.ponytailGroup.position.set(0, 1.62, -0.32);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.66, 6), this.hairMat);
+    tail.position.set(0, -0.22, -0.18);
+    tail.rotation.x = -2.45;
+    addAnimeOutline(tail, 1.07);
+    this.ponytailGroup.add(tail);
+    this.bodyTiltGroup.add(this.ponytailGroup);
+
+    // 3-segment flowing coat cape
     let parentObj: THREE.Object3D = this.bodyTiltGroup;
     for (let i = 0; i < 3; i++) {
       const segPivot = new THREE.Group();
-      segPivot.position.set(0, i === 0 ? 1.3 : -0.34, i === 0 ? -0.25 : 0);
-      const width = 0.56 + i * 0.12;
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.36, 0.04), this.capeMat);
+      segPivot.position.set(0, i === 0 ? 1.32 : -0.34, i === 0 ? -0.26 : 0);
+      const width = 0.56 + i * 0.14;
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.36, 0.035), this.capeMat);
       seg.position.y = -0.18;
       seg.castShadow = true;
       segPivot.add(seg);
@@ -282,62 +509,43 @@ export class PlayerController {
       parentObj = segPivot;
     }
 
-    // Fabric Glider Canopy + wooden frame
-    this.gliderGroup.position.set(0, 2.38, 0.08);
+    // Layered 3-feather Genshin Wind Glider
+    this.gliderGroup.position.set(0, 2.15, -0.18);
     this.gliderGroup.scale.set(0.01, 0.01, 0.01);
     this.gliderGroup.visible = false;
 
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 1.9), woodMat);
-    this.gliderGroup.add(spine);
+    const crestHub = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), goldMat);
+    crestHub.scale.set(1.2, 0.45, 1.6);
+    this.gliderGroup.add(crestHub);
 
-    const spar = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.07, 0.08), woodMat);
-    spar.position.z = 0.25;
-    this.gliderGroup.add(spar);
+    for (const side of [-1, 1]) {
+      const wingRoot = new THREE.Group();
+      // 3 fanned overlapping feather panels per side
+      const feathers = [
+        { len: 2.35, w: 0.65, zOff: 0.18, yOff: 0.14, rotY: -0.12, mat: this.wingBaseMat },
+        { len: 2.05, w: 0.58, zOff: -0.14, yOff: 0.06, rotY: -0.32, mat: this.wingTipMat },
+        { len: 1.55, w: 0.5, zOff: -0.42, yOff: -0.02, rotY: -0.55, mat: this.wingBaseMat },
+      ];
+      for (const f of feathers) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(f.len, 0.045, f.w), f.mat);
+        panel.position.set(side * (f.len * 0.5 + 0.15), f.yOff, f.zOff);
+        panel.rotation.y = side * f.rotY;
+        panel.rotation.z = side * 0.12;
+        panel.castShadow = true;
+        wingRoot.add(panel);
+      }
+      // Gold leading-edge trim bar
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.06, 0.09), goldMat);
+      edge.position.set(side * 1.32, 0.16, 0.44);
+      edge.rotation.y = side * -0.12;
+      edge.rotation.z = side * 0.12;
+      wingRoot.add(edge);
 
-    const leftWingShape = new THREE.Shape();
-    leftWingShape.moveTo(0, 0.85);
-    leftWingShape.lineTo(-2.15, -0.2);
-    leftWingShape.lineTo(-1.35, -0.85);
-    leftWingShape.lineTo(0, -0.55);
-    leftWingShape.closePath();
-    const leftWingGeo = new THREE.ShapeGeometry(leftWingShape);
-    leftWingGeo.rotateX(Math.PI / 2);
-    const leftWing = new THREE.Mesh(leftWingGeo, this.wingMat);
-    leftWing.position.y = 0.04;
-    leftWing.rotation.z = -0.1;
-    leftWing.castShadow = true;
-    this.gliderGroup.add(leftWing);
+      this.gliderGroup.add(wingRoot);
+    }
 
-    const rightWingShape = new THREE.Shape();
-    rightWingShape.moveTo(0, 0.85);
-    rightWingShape.lineTo(2.15, -0.2);
-    rightWingShape.lineTo(1.35, -0.85);
-    rightWingShape.lineTo(0, -0.55);
-    rightWingShape.closePath();
-    const rightWingGeo = new THREE.ShapeGeometry(rightWingShape);
-    rightWingGeo.rotateX(Math.PI / 2);
-    const rightWing = new THREE.Mesh(rightWingGeo, this.wingMat);
-    rightWing.position.y = 0.04;
-    rightWing.rotation.z = 0.1;
-    rightWing.castShadow = true;
-    this.gliderGroup.add(rightWing);
-
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.04, 1.45), this.stripeMat);
-    stripe.position.set(0, 0.06, 0.05);
-    this.gliderGroup.add(stripe);
-
-    const strutGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.15, 6);
-    const strutL = new THREE.Mesh(strutGeo, woodMat);
-    strutL.position.set(-0.34, -0.52, 0.08);
-    strutL.rotation.z = -0.35;
-    const strutR = new THREE.Mesh(strutGeo, woodMat);
-    strutR.position.set(0.34, -0.52, 0.08);
-    strutR.rotation.z = 0.35;
-    this.gliderGroup.add(strutL, strutR);
-
-    // Wingtip anchors for wind ribbon trails
-    this.leftWingTipAnchor.position.set(-2.12, 0.24, -0.18);
-    this.rightWingTipAnchor.position.set(2.12, 0.24, -0.18);
+    this.leftWingTipAnchor.position.set(-2.45, 0.25, -0.05);
+    this.rightWingTipAnchor.position.set(2.45, 0.25, -0.05);
     this.gliderGroup.add(this.leftWingTipAnchor, this.rightWingTipAnchor);
 
     this.bodyTiltGroup.add(this.gliderGroup);
@@ -351,9 +559,12 @@ export class PlayerController {
     this.position.copy(SPAWN_POS);
     this.velocity.set(0, 0, 0);
     this.isGrounded = false;
+    this.isClimbing = false;
     this.setGliding(false, false);
     this.isInUpdraft = false;
     this.boostTimer = 0;
+    this.stamina = this.maxStamina;
+    this.staminaDepleted = false;
     this.coyoteTimer = COYOTE_TIME;
     this.airTime = 0;
     this.facingYaw = Math.PI;
@@ -370,15 +581,28 @@ export class PlayerController {
     }
   }
 
+  private consumeStamina(amount: number): void {
+    this.stamina = Math.max(0, this.stamina - amount);
+    this.staminaRegenDelay = 0.6;
+    if (this.stamina <= 0.1) {
+      this.staminaDepleted = true;
+    }
+  }
+
   public update(
     dt: number,
     input: InputManager,
     walkableMeshes: THREE.Object3D[],
     updrafts: UpdraftZone[],
-    speedRings: SpeedRing[] = []
+    speedRings: SpeedRing[] = [],
+    climbableMeshes: THREE.Object3D[] = []
   ): void {
     this.elapsed += dt;
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
+    if (this.dashTimer > 0) this.dashTimer = Math.max(0, this.dashTimer - dt);
+    if (this.hurtFlashTimer > 0) this.hurtFlashTimer = Math.max(0, this.hurtFlashTimer - dt);
+    if (this.attackSwingTimer > 0) this.attackSwingTimer = Math.max(0, this.attackSwingTimer - dt);
+
     input.updateMoveVector();
 
     const wasGrounded = this.isGrounded;
@@ -388,12 +612,129 @@ export class PlayerController {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
 
+    // Camera-relative horizontal desired direction
+    const forwardX = -Math.sin(input.cameraYaw);
+    const forwardZ = -Math.cos(input.cameraYaw);
+    const rightX = Math.cos(input.cameraYaw);
+    const rightZ = -Math.sin(input.cameraYaw);
+
+    let desiredDirX = rightX * input.moveVec.x + forwardX * input.moveVec.y;
+    let desiredDirZ = rightZ * input.moveVec.x + forwardZ * input.moveVec.y;
+    const inputLen = Math.hypot(desiredDirX, desiredDirZ);
+    if (inputLen > 0.001) {
+      desiredDirX /= inputLen;
+      desiredDirZ /= inputLen;
+    }
+
+    // Regenerate stamina when not draining
+    if (this.staminaRegenDelay > 0) {
+      this.staminaRegenDelay = Math.max(0, this.staminaRegenDelay - dt);
+    } else if (!this.isGliding && !this.isClimbing) {
+      this.stamina = Math.min(this.maxStamina, this.stamina + 34 * dt);
+      if (this.staminaDepleted && this.stamina >= 20) {
+        this.staminaDepleted = false;
+      }
+    }
+
+    // Check forward wall for Climbing
+    let wallHit: THREE.Intersection | null = null;
+    if (climbableMeshes.length > 0 && !this.staminaDepleted) {
+      const checkDirX = inputLen > 0.2 ? desiredDirX : Math.sin(this.facingYaw);
+      const checkDirZ = inputLen > 0.2 ? desiredDirZ : Math.cos(this.facingYaw);
+      this.climbRayDir.set(checkDirX, 0, checkDirZ).normalize();
+      this.rayOrigin.set(this.position.x, this.position.y + 0.95, this.position.z);
+      this.raycaster.set(this.rayOrigin, this.climbRayDir);
+      this.raycaster.near = 0.05;
+      this.raycaster.far = 0.88;
+      const hits = this.raycaster.intersectObjects(climbableMeshes, false);
+      if (hits.length > 0 && hits[0].face) {
+        const n = hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld);
+        if (Math.abs(n.y) < 0.45) {
+          wallHit = hits[0];
+          this.climbNormal.set(n.x, 0, n.z).normalize();
+        }
+      }
+    }
+
+    // Enter / maintain Climbing state
+    if (!this.isClimbing && wallHit && input.moveVec.y > 0.35 && this.stamina > 6) {
+      this.isClimbing = true;
+      this.isGrounded = false;
+      this.setGliding(false, false);
+      this.velocity.set(0, 0, 0);
+    }
+
+    if (this.isClimbing) {
+      if (this.stamina <= 0.2 || (input.moveVec.y < -0.5 && input.jumpJustPressed)) {
+        this.isClimbing = false;
+        this.velocity.y = -2;
+      } else if (!wallHit) {
+        // Reached top of wall -> smooth ledge vault!
+        this.isClimbing = false;
+        this.position.y += 0.95;
+        this.position.x -= this.climbNormal.x * 0.72;
+        this.position.z -= this.climbNormal.z * 0.72;
+        this.velocity.set(0, 3.8, 0);
+      } else {
+        // Face into wall
+        this.facingYaw = Math.atan2(-this.climbNormal.x, -this.climbNormal.z);
+
+        const wallRightX = this.climbNormal.z;
+        const wallRightZ = -this.climbNormal.x;
+        const climbSpeed = 4.2;
+
+        if (input.jumpJustPressed && this.stamina > 12) {
+          this.consumeStamina(18);
+          this.position.y += 2.35;
+          this.callbacks.onClimbStep?.();
+        }
+
+        const moving = Math.hypot(input.moveVec.x, input.moveVec.y) > 0.1;
+        if (moving) {
+          this.consumeStamina(14 * dt);
+          this.position.y += input.moveVec.y * climbSpeed * dt;
+          this.position.x += wallRightX * input.moveVec.x * climbSpeed * 0.75 * dt;
+          this.position.z += wallRightZ * input.moveVec.x * climbSpeed * 0.75 * dt;
+          this.climbStepTimer += dt;
+          if (this.climbStepTimer >= 0.38) {
+            this.climbStepTimer = 0;
+            this.callbacks.onClimbStep?.();
+          }
+        }
+
+        // Stick flush against wall surface
+        this.position.x = wallHit.point.x + this.climbNormal.x * 0.42;
+        this.position.z = wallHit.point.z + this.climbNormal.z * 0.42;
+        this.horizontalSpeed = moving ? climbSpeed : 0;
+
+        this.group.position.copy(this.position);
+        this.group.rotation.y = this.facingYaw;
+        this.bodyTiltGroup.rotation.set(0.05, 0, 0);
+        this.animateCharacter(dt);
+        this.wasSprintHeld = input.sprintHeld;
+        return;
+      }
+    }
+
+    // Standard Ground / Air / Glide movement
     if (this.isGrounded) {
       this.coyoteTimer = COYOTE_TIME;
       this.airTime = 0;
     } else {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
       this.airTime += dt;
+    }
+
+    // Dash burst on fresh Shift press on ground
+    const canSprint = input.sprintHeld && !this.staminaDepleted && this.stamina > 1;
+    if (canSprint && !this.wasSprintHeld && this.isGrounded && inputLen > 0.1) {
+      this.dashTimer = 0.22;
+      this.consumeStamina(12);
+    }
+    this.wasSprintHeld = input.sprintHeld;
+
+    if (canSprint && this.isGrounded && inputLen > 0.1) {
+      this.consumeStamina(16 * dt);
     }
 
     let consumedJump = false;
@@ -408,7 +749,7 @@ export class PlayerController {
       this.callbacks.onJump?.(this.position.clone());
     }
 
-    if (!this.isGrounded && !consumedJump) {
+    if (!this.isGrounded && !consumedJump && !this.staminaDepleted) {
       if (input.jumpJustPressed && this.airTime > 0.14) {
         this.setGliding(!this.isGliding, true);
       } else if (
@@ -418,6 +759,15 @@ export class PlayerController {
         this.airTime > 0.22
       ) {
         this.setGliding(true, true);
+      }
+    }
+
+    // Glider stamina drain
+    if (this.isGliding) {
+      const drainRate = input.sprintHeld ? 9.0 : 5.5;
+      this.consumeStamina(drainRate * dt);
+      if (this.staminaDepleted) {
+        this.setGliding(false, true);
       }
     }
 
@@ -432,6 +782,7 @@ export class PlayerController {
       if (centerDist < sr.radius) {
         sr.cooldown = 3.0;
         this.boostTimer = 2.2;
+        this.stamina = Math.min(this.maxStamina, this.stamina + 30);
         this.velocity.x += sr.direction.x * 10.5;
         this.velocity.z += sr.direction.z * 10.5;
         this.velocity.y = Math.max(this.velocity.y, 4.8);
@@ -442,23 +793,11 @@ export class PlayerController {
       }
     }
 
-    const forwardX = -Math.sin(input.cameraYaw);
-    const forwardZ = -Math.cos(input.cameraYaw);
-    const rightX = Math.cos(input.cameraYaw);
-    const rightZ = -Math.sin(input.cameraYaw);
-
-    let desiredDirX = rightX * input.moveVec.x + forwardX * input.moveVec.y;
-    let desiredDirZ = rightZ * input.moveVec.x + forwardZ * input.moveVec.y;
-    const inputLen = Math.hypot(desiredDirX, desiredDirZ);
-    if (inputLen > 0.001) {
-      desiredDirX /= inputLen;
-      desiredDirZ /= inputLen;
-    }
-
     const boostBonus = this.boostTimer > 0 ? 7.5 : 0;
+    const dashBonus = this.dashTimer > 0 ? 5.2 : 0;
     const maxSpeed = this.isGliding
-      ? (input.sprintHeld ? 15.5 : 11.2) + boostBonus
-      : (input.sprintHeld ? 10.6 : 6.8) + boostBonus * 0.4;
+      ? (canSprint ? 15.5 : 11.2) + boostBonus
+      : (canSprint ? 10.6 : 6.8) + boostBonus * 0.4 + dashBonus;
 
     const accel = this.isGrounded ? 14.0 : this.isGliding ? 3.8 : 6.0;
     const targetVx = desiredDirX * maxSpeed * Math.min(inputLen, 1);
@@ -490,7 +829,7 @@ export class PlayerController {
       const liftTarget = this.isGliding ? 9.5 : 3.0;
       this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, liftTarget, 1 - Math.exp(-4.8 * dt));
     } else if (this.isGliding) {
-      const sinkTarget = input.sprintHeld ? -5.8 : this.boostTimer > 0 ? -0.6 : -2.1;
+      const sinkTarget = canSprint ? -5.8 : this.boostTimer > 0 ? -0.6 : -2.1;
       this.velocity.y = THREE.MathUtils.lerp(this.velocity.y, sinkTarget, 1 - Math.exp(-6.0 * dt));
     } else {
       this.velocity.y += GRAVITY * dt;
@@ -503,7 +842,6 @@ export class PlayerController {
     this.position.z += this.velocity.z * dt;
     this.position.y += this.velocity.y * dt;
 
-    // Swept ground detection with 0.78m step-up tolerance for ramps & displaced rims
     let highestHitY: number | null = null;
     if (this.velocity.y <= 0.15) {
       const rayStartY = prevY + 1.18;
@@ -561,7 +899,7 @@ export class PlayerController {
     this.bankAngle = THREE.MathUtils.lerp(this.bankAngle, targetBank, 1 - Math.exp(-8 * dt));
 
     const targetPitch = this.isGliding
-      ? input.sprintHeld
+      ? canSprint
         ? 0.28
         : this.boostTimer > 0
           ? 0.18
@@ -580,30 +918,47 @@ export class PlayerController {
   }
 
   private animateCharacter(dt: number): void {
-    if (this.isGrounded && this.horizontalSpeed > 0.3) {
-      this.walkCycle += dt * (this.horizontalSpeed * 1.65);
-      const swing = Math.sin(this.walkCycle) * Math.min(this.horizontalSpeed / 7, 1) * 0.62;
-      this.leftLegPivot.rotation.x = swing;
-      this.rightLegPivot.rotation.x = -swing;
-      this.leftArmPivot.rotation.x = -swing * 0.72;
-      this.rightArmPivot.rotation.x = swing * 0.72;
-    } else if (this.isGliding) {
-      this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0.38, dt * 8);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, 0.48, dt * 8);
-      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, -2.5, dt * 9);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, -2.5, dt * 9);
-    } else if (!this.isGrounded) {
-      this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0.35, dt * 8);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, -0.25, dt * 8);
-      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, -0.6, dt * 8);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, -0.6, dt * 8);
+    // Limb animations
+    if (this.isClimbing) {
+      const c = this.elapsed * (this.horizontalSpeed > 0.1 ? 9 : 1.5);
+      this.leftArmPivot.rotation.x = -2.2 + Math.sin(c) * 0.45;
+      this.rightArmPivot.rotation.x = -2.2 - Math.sin(c) * 0.45;
+      this.leftLegPivot.rotation.x = -Math.sin(c) * 0.35;
+      this.rightLegPivot.rotation.x = Math.sin(c) * 0.35;
+    } else if (this.attackSwingTimer > 0) {
+      const p = 1 - this.attackSwingTimer / 0.28;
+      this.rightArmPivot.rotation.x = -1.35 + Math.sin(p * Math.PI) * 1.4;
+      this.rightArmPivot.rotation.z = this.attackComboDir * (p * 1.6 - 0.8);
+      this.weaponPivot.rotation.x = 1.2 + Math.sin(p * Math.PI) * 0.6;
     } else {
-      this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0, dt * 10);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, 0, dt * 10);
-      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, 0, dt * 10);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, 0, dt * 10);
+      this.rightArmPivot.rotation.z = THREE.MathUtils.lerp(this.rightArmPivot.rotation.z, 0, dt * 10);
+      this.weaponPivot.rotation.x = THREE.MathUtils.lerp(this.weaponPivot.rotation.x, Math.PI / 2 - 0.25, dt * 10);
+      if (this.isGrounded && this.horizontalSpeed > 0.3) {
+        this.walkCycle += dt * (this.horizontalSpeed * 1.65);
+        const swing = Math.sin(this.walkCycle) * Math.min(this.horizontalSpeed / 7, 1) * 0.62;
+        this.leftLegPivot.rotation.x = swing;
+        this.rightLegPivot.rotation.x = -swing;
+        this.leftArmPivot.rotation.x = -swing * 0.72;
+        this.rightArmPivot.rotation.x = swing * 0.65;
+      } else if (this.isGliding) {
+        this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0.38, dt * 8);
+        this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, 0.48, dt * 8);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, -2.35, dt * 9);
+        this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, -2.35, dt * 9);
+      } else if (!this.isGrounded) {
+        this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0.35, dt * 8);
+        this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, -0.25, dt * 8);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, -0.6, dt * 8);
+        this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, -0.6, dt * 8);
+      } else {
+        this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0, dt * 10);
+        this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, 0, dt * 10);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, 0, dt * 10);
+        this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, 0, dt * 10);
+      }
     }
 
+    // Flowing cape flutter
     const windSpeed = this.horizontalSpeed + (this.isGliding ? 8 : 0) + (this.isInUpdraft ? 6 : 0);
     const capeAngleBase = THREE.MathUtils.clamp(0.14 + windSpeed * 0.055, 0.14, 1.15);
     this.capeSegments.forEach((seg, idx) => {
@@ -611,6 +966,7 @@ export class PlayerController {
       seg.rotation.x = idx === 0 ? capeAngleBase + flutter : flutter * 1.4;
     });
 
+    // Wind Glider unfold
     const targetOpen = this.isGliding ? 1 : 0;
     this.gliderOpenFactor = THREE.MathUtils.lerp(
       this.gliderOpenFactor,
@@ -625,6 +981,14 @@ export class PlayerController {
       this.gliderGroup.scale.set(elastic, elastic, elastic);
     } else {
       this.gliderGroup.visible = false;
+    }
+
+    // Brief hurt pulse
+    if (this.hurtFlashTimer > 0) {
+      this.coatMat.emissive.set('#ff3b30');
+      this.coatMat.emissiveIntensity = (this.hurtFlashTimer / 0.45) * 0.65;
+    } else {
+      this.coatMat.emissiveIntensity = 0;
     }
   }
 
